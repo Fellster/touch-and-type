@@ -45,13 +45,34 @@ public class NotedNotebookPlugin extends Plugin {
         return db;
     }
     @PluginMethod public synchronized void load(PluginCall call) {
-        try (Cursor cursor = database().rawQuery("SELECT revision, payload FROM notebook WHERE id = 1", null)) {
+        SQLiteDatabase sql = null;
+        boolean reading = false;
+        try {
+            sql = database();
+            sql.beginTransactionNonExclusive(); reading = true;
             JSObject result = new JSObject();
-            if (cursor.moveToFirst()) {
-                result.put("revision", cursor.getInt(0)); result.put("payload", cursor.getString(1));
-            } else { result.put("revision", 0); result.put("payload", JSONObject.NULL); }
+            try (Cursor cursor = sql.rawQuery("SELECT revision, length(CAST(payload AS BLOB)) FROM notebook WHERE id = 1", null)) {
+                if (cursor.moveToFirst()) {
+                    result.put("revision", cursor.getInt(0));
+                    result.put("payload", readPayload(sql, cursor.getLong(1)));
+                } else { result.put("revision", 0); result.put("payload", JSONObject.NULL); }
+            }
+            sql.endTransaction(); reading = false;
             call.resolve(result);
-        } catch (Exception e) { call.reject("Could not open your notebook. Do not uninstall Noted; try restarting the phone."); }
+        } catch (Exception e) { call.reject("Could not open your notebook. Do not uninstall Noted or clear its storage; your saved notebook may still be recoverable."); }
+        finally { if (reading && sql != null) sql.endTransaction(); }
+    }
+    // Never return the full media-bearing TEXT through CursorWindow. Existing rows
+    // stay untouched; byte slices also preserve UTF-8 characters across boundaries.
+    static String readPayload(SQLiteDatabase sql, long bytes) throws Exception {
+        return NotebookPayloadReader.read(bytes, (offset, count) -> {
+            try (Cursor part = sql.rawQuery(
+                "SELECT substr(CAST(payload AS BLOB), ?, ?) FROM notebook WHERE id = 1",
+                new String[]{Long.toString(offset + 1), Integer.toString(count)})) {
+                if (!part.moveToFirst()) throw new IllegalStateException("Missing notebook");
+                return part.getBlob(0);
+            }
+        });
     }
     @PluginMethod public synchronized void save(PluginCall call) {
         String payload = call.getString("payload");

@@ -253,3 +253,22 @@ Field-name, task-order, inline edit and drawing failures use the same error surf
 No notebook data or backup format change. Automated tests cover timers, repeated
 messages, error persistence, focus and modal placement; browser checks cover fixed
 position, bottom placement, auto-dismiss and no page movement.
+
+## 1.13 large-notebook reopen repair
+
+The former Android load selected the entire media-bearing TEXT payload through a
+single CursorWindow row even though save accepted up to 64 MiB. Large rows could
+therefore commit successfully but fail on reopen. Load now selects only revision
+and byte length, then reads 128 KiB SQLite BLOB slices in one read transaction.
+UTF-8 is decoded once after reassembly, including characters split across slices.
+Length, short/missing slices and invalid encoding fail without changing records.
+The existing table, payload, revision and backup format are unchanged; previously
+saved rows use the repaired reader directly, with no restore or migration needed.
+The error screen explicitly says not to uninstall or clear storage.
+
+Regression coverage includes a 5 MiB media-like notebook, split Unicode, invalid
+lengths, short reads and invalid UTF-8. An Android instrumentation regression reads
+an existing 5 MiB SQLite row and verifies its revision/length remain unchanged.
+Instrumentation requires a device/emulator; host tests do not establish Pixel
+acceptance. Install over the populated app with the same application ID and test
+signing key; do not uninstall. Keep a verified independent backup when possible.
