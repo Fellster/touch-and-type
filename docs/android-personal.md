@@ -277,3 +277,32 @@ an existing 5 MiB SQLite row and verifies its revision/length remain unchanged.
 Instrumentation requires a device/emulator; host tests do not establish Pixel
 acceptance. Install over the populated app with the same application ID and test
 signing key; do not uninstall. Keep a verified independent backup when possible.
+
+## Preparing the v1.13.1 update
+
+Keep the original v1.13 APK from the installation source and the original signing
+keystore on the trusted build machine. The APK contains the public certificate
+only. The private key cannot be reconstructed from it. For a standard Android
+debug build, check the original build user's Android home for debug.keystore
+and confirm the alias with keytool. A new machine can generate a different key
+with the same alias. Do not run a debug build to recreate a missing key.
+
+With Node 22.12+ or 24, JDK 21, Android SDK 36 and Build Tools 35.0.0 on PATH,
+run from the repository root on the signing machine. Use a private directory
+outside the checkout for APKs and keys. Use the actual alias for the original
+key. Enter passwords only at the local prompts.
+
+```bash
+npm ci
+npm run android:sync
+(cd android && ./gradlew :app:assembleRelease)
+scripts/sign-personal-update.sh "$ORIGINAL_APK" \
+  android/app/build/outputs/apk/release/app-release-unsigned.apk \
+  "$ORIGINAL_KEYSTORE" "$KEY_ALIAS" "$PRIVATE_OUTPUT_APK"
+```
+
+The script requires the trusted v1.13-test APK (code 14), a matching certificate
+on the key, and the Personal application ID on both APKs. It verifies the signed
+v1.13.1 output (code 15) before creating the requested output path. A certificate
+match does not verify device data or substitute for a verified independent backup.
+Stop on any mismatch. Do not uninstall the existing app or clear storage.
