@@ -1,4 +1,11 @@
-import { MAX_BACKUP_BYTES, type Notebook, validateNotebook } from "./model";
+import {
+  checkPayload,
+  serializeNotebook,
+  utf8Size,
+  MAX_BACKUP_BYTES,
+  type Notebook,
+  validateNotebook,
+} from "./model";
 const sha256 = async (s: string) =>
   Array.from(
     new Uint8Array(
@@ -8,7 +15,7 @@ const sha256 = async (s: string) =>
     .map((x) => x.toString(16).padStart(2, "0"))
     .join("");
 export async function encodeBackup(notebook: Notebook): Promise<string> {
-  const payload = JSON.stringify(validateNotebook(notebook));
+  const payload = serializeNotebook(validateNotebook(notebook));
   const result = JSON.stringify({
     format: "noted-personal",
     version: 1,
@@ -16,15 +23,15 @@ export async function encodeBackup(notebook: Notebook): Promise<string> {
     sha256: await sha256(payload),
     payload,
   });
-  if (new TextEncoder().encode(result).length > MAX_BACKUP_BYTES)
+  if (utf8Size(result) > MAX_BACKUP_BYTES)
     throw new Error(
-      "This backup exceeds the 64 MB limit. No records were changed.",
+      "This backup exceeds the file size limit. No records were changed.",
     );
   return result;
 }
 export async function decodeBackup(text: string): Promise<Notebook> {
-  if (new TextEncoder().encode(text).length > MAX_BACKUP_BYTES)
-    throw new Error("Backup exceeds the 64 MB limit.");
+  if (utf8Size(text) > MAX_BACKUP_BYTES)
+    throw new Error("Backup exceeds the file size limit.");
   const normalized = text.replace(/^\uFEFF/, "").trim();
   if (!normalized)
     throw new Error(
@@ -49,12 +56,15 @@ export async function decodeBackup(text: string): Promise<Notebook> {
     typeof b.sha256 !== "string"
   )
     throw new Error("Not a supported Noted Personal backup.");
+  checkPayload(b.payload);
   if ((await sha256(b.payload)) !== b.sha256)
     throw new Error(
       "Backup is damaged. Your current notebook has not been changed.",
     );
   try {
-    return validateNotebook(JSON.parse(b.payload));
+    const notebook = validateNotebook(JSON.parse(b.payload));
+    serializeNotebook(notebook);
+    return notebook;
   } catch {
     throw new Error(
       "The backup contents are incomplete or invalid. Your notebook has not been changed.",

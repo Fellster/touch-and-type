@@ -21,7 +21,12 @@
   revision checks, atomic writes, and errors rather than silently replacing corrupt data.
 - Complete JSON backups include media bytes and settings, a version and SHA-256
   integrity check. Android's document picker handles Save and Restore. Restore validates
-  the entire file before replacing the notebook and asks for one restore confirmation before replacing records. Maximum backup size is 64 MiB. Backups are not encrypted.
+  the entire file before replacing the notebook and asks for one restore confirmation before replacing records. The notebook limit remains 64 MiB of compact UTF-8 JSON. Version 1 quotes
+  this payload inside the file, so the file limit is 128 MiB plus 1 KiB for metadata.
+  Older versions cannot import files over 64 MiB. Use this version or later to restore them.
+  The native bridge uses bounded chunks and temporary private storage. Allow room
+  for both the staged file and destination. The WebView still needs memory to parse
+  the complete notebook and backup. Backups are not encrypted.
 - Local fonts (Inter, Lora, Manrope, Kalam), themes, and highlight-aware logo.
 - On-device Android dictation, with no network speech fallback. Review text before
   saving. Device/language support and microphone permission must be tested on the Pixel.
@@ -272,3 +277,32 @@ an existing 5 MiB SQLite row and verifies its revision/length remain unchanged.
 Instrumentation requires a device/emulator; host tests do not establish Pixel
 acceptance. Install over the populated app with the same application ID and test
 signing key; do not uninstall. Keep a verified independent backup when possible.
+
+## Preparing the v1.13.1 update
+
+Keep the original v1.13 APK from the installation source and the original signing
+keystore on the trusted build machine. The APK contains the public certificate
+only. The private key cannot be reconstructed from it. For a standard Android
+debug build, check the original build user's Android home for debug.keystore
+and confirm the alias with keytool. A new machine can generate a different key
+with the same alias. Do not run a debug build to recreate a missing key.
+
+With Node 22.12+ or 24, JDK 21, Android SDK 36 and Build Tools 35.0.0 on PATH,
+run from the repository root on the signing machine. Use a private directory
+outside the checkout for APKs and keys. Use the actual alias for the original
+key. Enter passwords only at the local prompts.
+
+```bash
+npm ci
+npm run android:sync
+(cd android && ./gradlew :app:assembleRelease)
+scripts/sign-personal-update.sh "$ORIGINAL_APK" \
+  android/app/build/outputs/apk/release/app-release-unsigned.apk \
+  "$ORIGINAL_KEYSTORE" "$KEY_ALIAS" "$PRIVATE_OUTPUT_APK"
+```
+
+The script requires the trusted v1.13-test APK (code 14), a matching certificate
+on the key, and the Personal application ID on both APKs. It verifies the signed
+v1.13.1 output (code 15) before creating the requested output path. A certificate
+match does not verify device data or substitute for a verified independent backup.
+Stop on any mismatch. Do not uninstall the existing app or clear storage.

@@ -56,7 +56,7 @@ import {
   loadNotebook,
   saveNotebook,
   downloadBackup,
-  deviceStore,
+  importBackup,
 } from "./storage";
 import { encodeBackup, decodeBackup } from "./backup";
 import { photoData } from "./media";
@@ -408,7 +408,7 @@ export default function App() {
   }
   async function pickRestore() {
     if (Capacitor.getPlatform() === "android")
-      await act(async () => readBackup((await deviceStore.importFile()).text));
+      await act(async () => readBackup(await importBackup()));
     else backupInput.current?.click();
   }
   async function backup(destination: "phone" | "drive" = "phone") {
@@ -1095,7 +1095,7 @@ export default function App() {
             if (file)
               void act(async () => {
                 if (file.size > MAX_BACKUP_BYTES)
-                  throw new Error("Backup exceeds the 64 MB limit.");
+                  throw new Error("Backup exceeds the file size limit.");
                 await readBackup(await file.text());
               });
             e.target.value = "";

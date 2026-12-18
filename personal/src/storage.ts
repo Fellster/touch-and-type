@@ -1,21 +1,81 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
-import { emptyNotebook, validateNotebook, type Notebook } from "./model";
+import {
+  MAX_BACKUP_BYTES,
+  MAX_NOTEBOOK_BYTES,
+  serializeNotebook,
+  textChunks,
+  utf8Size,
+  emptyNotebook,
+  validateNotebook,
+  type Notebook,
+} from "./model";
 type Snapshot = { revision: number; notebook: Notebook };
+type Transfer = { text: string } | { token: string; bytes: number };
 interface DeviceStore {
-  load(): Promise<{ revision: number; payload: string | null }>;
+  append(options: {
+    token: string;
+    offset: number;
+    text: string;
+    backup: boolean;
+  }): Promise<void>;
+  readChunk(options: {
+    token: string;
+  }): Promise<{ data: string; done: boolean }>;
+  closeRead(options: { token: string }): Promise<void>;
+  load(): Promise<{ revision: number; payload: string | null; token?: string }>;
   save(options: {
     revision: number;
-    payload: string;
+    payload?: string;
+    token?: string;
+    bytes?: number;
   }): Promise<{ revision: number }>;
-  exportFile(options: {
-    text: string;
-    name: string;
-    destination?: "phone" | "drive";
-  }): Promise<{ bytes: number; verified: boolean }>;
-  importFile(): Promise<{ text: string }>;
+  exportFile(
+    options: Transfer & {
+      name: string;
+      destination?: "phone" | "drive";
+    },
+  ): Promise<{ bytes: number; verified: boolean }>;
+  importFile(): Promise<{ token: string }>;
 }
 export const deviceStore = registerPlugin<DeviceStore>("NotedNotebook");
 const native = () => Capacitor.getPlatform() === "android";
+// Keep both directions of the Capacitor bridge bounded. Split on Unicode
+// boundaries on write and decode UTF-8 incrementally across provider reads.
+const CHUNK = 128 * 1024;
+async function upload(text: string, backup: boolean): Promise<Transfer> {
+  if (text.length <= CHUNK) return { text };
+  const token = crypto.randomUUID();
+  let offset = 0;
+  for (const chunk of textChunks(text)) {
+    await deviceStore.append({ token, offset, text: chunk, backup });
+    offset += utf8Size(chunk);
+  }
+  return { token, bytes: offset };
+}
+
+async function receive(token: string, limit: number) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const parts: string[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { data, done } = await deviceStore.readChunk({ token });
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      size += bytes.length;
+      if (size > limit || (!done && !bytes.length))
+        throw new Error("Invalid transfer size.");
+      parts.push(decoder.decode(bytes, { stream: !done }));
+      if (done) return parts.join("");
+    }
+  } finally {
+    await deviceStore.closeRead({ token });
+  }
+}
+
+export async function importBackup() {
+  return receive((await deviceStore.importFile()).token, MAX_BACKUP_BYTES);
+}
+
 let opening: Promise<IDBDatabase>;
 function database() {
   return (opening ??= new Promise((resolve, reject) => {
@@ -31,10 +91,13 @@ function database() {
 export async function loadNotebook(): Promise<Snapshot> {
   if (native()) {
     const data = await deviceStore.load();
+    const payload = data.token
+      ? await receive(data.token, MAX_NOTEBOOK_BYTES)
+      : data.payload;
     return {
       revision: data.revision,
-      notebook: data.payload
-        ? validateNotebook(JSON.parse(data.payload))
+      notebook: payload
+        ? validateNotebook(JSON.parse(payload))
         : emptyNotebook(),
     };
   }
@@ -65,10 +128,16 @@ export async function saveNotebook(
   revision: number,
 ): Promise<number> {
   const checked = validateNotebook(notebook);
-  if (native())
+  const payload = serializeNotebook(checked);
+  if (native()) {
+    const transfer = await upload(payload, false);
     return (
-      await deviceStore.save({ revision, payload: JSON.stringify(checked) })
+      await deviceStore.save({
+        revision,
+        ...("text" in transfer ? { payload } : transfer),
+      })
     ).revision;
+  }
   const db = await database();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("notebook", "readwrite");
@@ -101,8 +170,16 @@ export async function downloadBackup(
   const name =
     "Noted-Personal-" + new Date().toISOString().slice(0, 10) + ".json";
   if (native()) {
-    const result = await deviceStore.exportFile({ text, name, destination });
-    if (result?.verified !== true || !(result.bytes > 0))
+    const result = await deviceStore.exportFile({
+      ...(await upload(text, true)),
+      name,
+      destination,
+    });
+    if (
+      result?.verified !== true ||
+      !result.bytes ||
+      result.bytes !== utf8Size(text)
+    )
       throw new Error(
         "The backup was not verified. Your notebook is unchanged. Please create a new backup.",
       );
