@@ -154,3 +154,53 @@ describe("durable, atomic local writes", () => {
     expect((await loadNotebook()).notebook).toEqual(n);
   });
 });
+
+describe("v1 backup capacity", () => {
+  it("round trips a persisted 64 MiB payload with media, Unicode and JSON escaping", async () => {
+    const n = sample();
+    const limit = 64 * 1024 * 1024;
+    const customer = n.customers[0];
+    customer.notes = '👠"\\\n'.repeat(8192);
+    // Simulate existing photo data and a custom field with many quoted characters.
+    n.media[0].data = "data:image/png;base64," + "A".repeat(8 * 1024 * 1024);
+    customer.custom.large = "";
+    const remaining = limit - Buffer.byteLength(JSON.stringify(n));
+    customer.custom.large =
+      '"'.repeat(Math.floor(remaining / 2)) + "x".repeat(remaining % 2);
+    expect(Buffer.byteLength(JSON.stringify(n))).toBe(limit);
+    const existing = JSON.parse(JSON.stringify(n));
+    const backup = await encodeBackup(existing);
+    expect(Buffer.byteLength(backup)).toBeGreaterThan(limit);
+    const restored = await decodeBackup(backup);
+    expect(restored.customers[0].custom.large === customer.custom.large).toBe(
+      true,
+    );
+    expect(restored.customers[0].notes).toBe(customer.notes);
+    expect(restored.media[0].data === n.media[0].data).toBe(true);
+    customer.notes += "x";
+    // A legacy row with no labels must still fit after applying defaults.
+    const compact = await encodeBackup(n);
+    expect(
+      JSON.parse(JSON.parse(compact).payload).settings.labels,
+    ).toBeUndefined();
+    expect((await decodeBackup(compact)).settings.labels).toEqual(
+      n.settings.labels,
+    );
+    n.settings.labels.designers = "Personalized";
+    await expect(encodeBackup(n)).rejects.toThrow("64 MiB");
+    await expect(saveNotebook(n, 0)).rejects.toThrow("64 MiB");
+  }, 60000);
+
+  it("rejects oversized files and inner payloads independently", async () => {
+    await expect(
+      decodeBackup("x".repeat(128 * 1024 * 1024 + 1025)),
+    ).rejects.toThrow("file size");
+    const text = JSON.stringify({
+      format: "noted-personal",
+      version: 1,
+      sha256: "bad",
+      payload: "x".repeat(64 * 1024 * 1024 + 1),
+    });
+    await expect(decodeBackup(text)).rejects.toThrow("64 MiB");
+  }, 30000);
+});

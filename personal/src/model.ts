@@ -116,7 +116,53 @@ export const emptyNotebook = (): Notebook => ({
     labels: { ...DEFAULT_LABELS },
   },
 });
-export const MAX_BACKUP_BYTES = 64 * 1024 * 1024;
+export const MAX_NOTEBOOK_BYTES = 64 * 1024 * 1024;
+// A compact JSON payload has no unescaped control characters. Quoting it
+// doubles at most the quotes and backslashes. Reserve space for v1 metadata.
+export const MAX_BACKUP_BYTES = 2 * MAX_NOTEBOOK_BYTES + 1024;
+
+export function* textChunks(text: string) {
+  for (let start = 0; start < text.length; ) {
+    let end = Math.min(start + 128 * 1024, text.length);
+    if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+    yield text.slice(start, end);
+    start = end;
+  }
+}
+
+export function utf8Size(text: string) {
+  const encoder = new TextEncoder();
+  let bytes = 0;
+  for (const chunk of textChunks(text)) bytes += encoder.encode(chunk).length;
+  return bytes;
+}
+
+export function checkPayload(payload: string) {
+  if (utf8Size(payload) > MAX_NOTEBOOK_BYTES)
+    throw new Error(
+      "Notebook exceeds the 64 MiB storage limit. No records were changed.",
+    );
+}
+// Older v1 notebooks can fill the entire limit before the labels default is
+// applied. Preserve their compact representation only when necessary.
+export function serializeNotebook(checked: Notebook) {
+  const payload = JSON.stringify(checked);
+  if (utf8Size(payload) <= MAX_NOTEBOOK_BYTES) return payload;
+  const { labels, ...settings } = checked.settings;
+  if (
+    Object.entries(DEFAULT_LABELS).every(
+      ([key, value]) => labels[key as keyof typeof labels] === value,
+    )
+  ) {
+    const legacy = JSON.stringify({ ...checked, settings });
+    checkPayload(legacy);
+    return legacy;
+  }
+  throw new Error(
+    "Notebook exceeds the 64 MiB storage limit. No records were changed.",
+  );
+}
+
 export function validateNotebook(value: unknown): Notebook {
   return notebookSchema.parse(value);
 }

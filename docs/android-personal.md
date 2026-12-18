@@ -21,7 +21,12 @@
   revision checks, atomic writes, and errors rather than silently replacing corrupt data.
 - Complete JSON backups include media bytes and settings, a version and SHA-256
   integrity check. Android's document picker handles Save and Restore. Restore validates
-  the entire file before replacing the notebook and asks for one restore confirmation before replacing records. Maximum backup size is 64 MiB. Backups are not encrypted.
+  the entire file before replacing the notebook and asks for one restore confirmation before replacing records. The notebook limit remains 64 MiB of compact UTF-8 JSON. Version 1 quotes
+  this payload inside the file, so the file limit is 128 MiB plus 1 KiB for metadata.
+  Older versions cannot import files over 64 MiB. Use this version or later to restore them.
+  The native bridge uses bounded chunks and temporary private storage. Allow room
+  for both the staged file and destination. The WebView still needs memory to parse
+  the complete notebook and backup. Backups are not encrypted.
 - Local fonts (Inter, Lora, Manrope, Kalam), themes, and highlight-aware logo.
 - On-device Android dictation, with no network speech fallback. Review text before
   saving. Device/language support and microphone permission must be tested on the Pixel.

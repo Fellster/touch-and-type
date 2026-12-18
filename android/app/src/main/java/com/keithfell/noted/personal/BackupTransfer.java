@@ -12,14 +12,14 @@ import java.security.NoSuchAlgorithmException;
 
 /** Durable staging and byte-for-byte verification, independent of picker/callback options. */
 final class BackupTransfer {
-    private static final int MAX_BYTES = 64 * 1024 * 1024;
+    static final int MAX_BYTES = 2 * NotebookPayloadReader.MAX_BYTES + 1024;
     interface OutputOpener { OutputStream open() throws IOException; }
     interface InputOpener { InputStream open() throws IOException; }
 
     static void stage(File file, String text) throws IOException {
         if (text == null || text.trim().isEmpty()) throw new IOException("Backup content is empty.");
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > MAX_BYTES) throw new IOException("Backup exceeds 64 MB.");
+        if (bytes.length > MAX_BYTES) throw new IOException("Backup exceeds the file size limit.");
         File part = new File(file.getParentFile(), file.getName() + ".part");
         try {
             try (FileOutputStream out = new FileOutputStream(part)) {
@@ -58,7 +58,7 @@ final class BackupTransfer {
         while ((count = from.read(block)) != -1) {
             if (count == 0) continue;
             size += count;
-            if (size > MAX_BYTES) throw new IOException("Backup exceeds 64 MB.");
+            if (size > MAX_BYTES) throw new IOException("Backup exceeds the file size limit.");
             digest.update(block, 0, count);
             if (to != null) to.write(block, 0, count);
         }
